@@ -3,6 +3,9 @@
 import XCTest
 import OSLog
 import Foundation
+#if !SKIP
+import struct Auth0.WebAuthError
+#endif
 @testable import SkipAuth0
 
 let logger: Logger = Logger(subsystem: "SkipAuth0", category: "Tests")
@@ -16,11 +19,35 @@ final class SkipAuth0Tests: XCTestCase {
             Auth0SDK.shared.login { result in
                 logger.log("login result")
             }
+            Auth0SDK.shared.login(
+                connection: "google-oauth2",
+                parameters: ["screen_hint": "signup"],
+                useEphemeralSession: true,
+                redirectURI: "myapp://example.com/callback"
+            ) { result in
+                logger.log("login with options result")
+            }
             Auth0SDK.shared.logout { result in
                 logger.log("logout result")
             }
         }
     }
+
+    func testAuth0ErrorDescriptions() throws {
+        XCTAssertEqual(Auth0Error.cancelled.errorDescription, "The user cancelled the login.")
+        XCTAssertEqual(Auth0Error.transactionActiveAlready.errorDescription, "Another login is already in progress.")
+        XCTAssertEqual(Auth0Error.webAuthFailed("boom").errorDescription, "boom")
+    }
+
+    #if !SKIP
+    func testWebAuthErrorMapping() throws {
+        guard case .cancelled = Auth0Error(WebAuthError.userCancelled) else { return XCTFail("expected cancelled") }
+        guard case .transactionActiveAlready = Auth0Error(WebAuthError.transactionActiveAlready) else {
+            return XCTFail("expected transactionActiveAlready")
+        }
+        guard case .webAuthFailed = Auth0Error(WebAuthError.noBundleIdentifier) else { return XCTFail("expected webAuthFailed") }
+    }
+    #endif
 
     func testAuth0Config() throws {
         let config = Auth0Config(
