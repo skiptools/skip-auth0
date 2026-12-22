@@ -126,6 +126,78 @@ Auth0SDK.shared.login(
 }
 ```
 
+#### Identity Provider
+
+Skip the login page and go straight to one identity provider by passing its Auth0 connection name:
+
+```swift
+Auth0SDK.shared.login(connection: "google-oauth2") { result in
+    // Handle result...
+}
+```
+
+#### Authorize Parameters
+
+Pass additional parameters to the Auth0 `/authorize` endpoint, for example to open the sign-up page:
+
+```swift
+Auth0SDK.shared.login(
+    parameters: ["screen_hint": "signup", "prompt": "login"]
+) { result in
+    // Handle result...
+}
+```
+
+> **Note:** `screen_hint` opens the sign-up page when the tenant uses New Universal Login.
+
+#### Ephemeral Session
+
+On iOS, run the login in a browser session that shares no cookies with Safari:
+
+```swift
+Auth0SDK.shared.login(useEphemeralSession: true) { result in
+    // Handle result...
+}
+```
+
+> **Note:** An ephemeral session never reuses an existing login, and iOS does not show its sign-in consent prompt. The parameter is ignored on Android.
+
+#### Callback URL
+
+Replace the callback URL the SDK builds:
+
+```swift
+Auth0SDK.shared.login(redirectURI: "myapp://yourapp.us.auth0.com/android/com.example.myapp/callback") { result in
+    // Handle result...
+}
+```
+
+> **Prerequisites:** The URL must be listed in **Allowed Callback URLs** in your Auth0 application settings. On iOS, a value that is not a valid URL fails with `Auth0Error.invalidRedirectURI`.
+
+#### Presenting on Android
+
+Pass the current `Activity` as `presenting` on Android:
+
+```swift
+Auth0SDK.shared.login(presenting: activity) { result in
+    // Handle result...
+}
+```
+
+#### Error Handling
+
+`login` and `logout` report a closed page as `Auth0Error.cancelled`:
+
+```swift
+Auth0SDK.shared.login { result in
+    if case .failure(let error) = result, case Auth0Error.cancelled = error {
+        print("The user closed the login page")
+    }
+}
+```
+
+> **Note:** On iOS, a second web flow started while another is running fails with `Auth0Error.transactionActiveAlready`. Any other `WebAuthError` is returned as it is.
+
 ### Login with Email and Password
 
 For direct login without opening a browser (requires enabling the "Password" grant type in your Auth0 application):
@@ -217,6 +289,12 @@ Auth0SDK.shared.resetPassword(email: "user@example.com") { result in
 
 > **Note:** For security reasons, this method will not fail if the email address does not exist in the database. The user will simply not receive an email.
 
+With `async`/`await`:
+
+```swift
+try await Auth0SDK.shared.resetPassword(email: "user@example.com")
+```
+
 ### User Profile
 
 Fetch the user's profile from the Auth0 `/userinfo` endpoint:
@@ -256,6 +334,12 @@ Auth0SDK.shared.revokeToken(refreshToken: savedRefreshToken) { result in
 
 > **Note:** After revocation, the refresh token can no longer be used to obtain new access tokens. Call this during logout for complete session invalidation.
 
+With `async`/`await`:
+
+```swift
+try await Auth0SDK.shared.revokeToken(refreshToken: savedRefreshToken)
+```
+
 ### Logout
 
 ```swift
@@ -273,6 +357,14 @@ Auth0SDK.shared.logout(federated: true) { result in
     // Handle result...
 }
 ```
+
+With `async`/`await`. The call returns once the logout page has closed:
+
+```swift
+try await Auth0SDK.shared.logout(federated: false, presenting: activity)
+```
+
+> **Note:** `logout` runs on the main actor, as it presents the logout page. In Skip Fuse apps, use the `async` variants of `logout`, `resetPassword` and `revokeToken`. Each throws `Auth0Error.notConfigured` until `configure(_:)` has been called.
 
 ### Renewing Credentials
 
@@ -417,16 +509,19 @@ The main singleton for all Auth0 operations.
 | `isConfigured: Bool` | Whether the SDK has been configured |
 | `config: Auth0Config?` | The current configuration |
 | **Web Auth** | |
-| `login(scope:audience:presenting:completion:)` | Start Universal Login (browser) |
+| `login(scope:audience:connection:parameters:useEphemeralSession:redirectURI:presenting:completion:)` | Start Universal Login (browser) |
 | `logout(federated:presenting:completion:)` | Clear the session |
+| `logout(federated:presenting:) async throws` | Clear the session, returning once the page has closed |
 | **Authentication API** | |
 | `loginWithCredentials(email:password:scope:audience:completion:)` | Direct email/password login |
 | `signUp(email:password:username:connection:scope:audience:completion:)` | Register a new user and log in |
 | `createUser(email:password:username:connection:completion:)` | Register a new user without logging in |
 | `resetPassword(email:connection:completion:)` | Send a password reset email |
+| `resetPassword(email:connection:) async throws` | Send a password reset email |
 | `renewCredentials(refreshToken:completion:)` | Refresh an access token |
 | `userInfo(accessToken:completion:)` | Fetch the user profile |
 | `revokeToken(refreshToken:completion:)` | Revoke a refresh token |
+| `revokeToken(refreshToken:) async throws` | Revoke a refresh token |
 | **Credentials Manager** | |
 | `hasValidCredentials: Bool` | Whether stored credentials exist |
 | `clearCredentials()` | Remove stored credentials |
@@ -480,6 +575,9 @@ The main singleton for all Auth0 operations.
 |---|---|
 | `.notConfigured` | `configure(_:)` has not been called |
 | `.missingPresenter` | A platform presenter is required |
+| `.cancelled` | The user closed the page |
+| `.transactionActiveAlready` | Another web flow is already running (iOS) |
+| `.invalidRedirectURI(String)` | The `redirectURI` is not a valid URL (iOS) |
 | `.webAuthFailed(String)` | The web authentication flow failed |
 | `.authenticationFailed(String)` | An authentication API call failed |
 

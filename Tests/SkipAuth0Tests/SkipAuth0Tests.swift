@@ -34,20 +34,53 @@ final class SkipAuth0Tests: XCTestCase {
     }
 
     func testAuth0ErrorDescriptions() throws {
-        XCTAssertEqual(Auth0Error.cancelled.errorDescription, "The user cancelled the login.")
+        XCTAssertEqual(Auth0Error.cancelled.errorDescription, "The user cancelled.")
         XCTAssertEqual(Auth0Error.transactionActiveAlready.errorDescription, "Another login is already in progress.")
         XCTAssertEqual(Auth0Error.webAuthFailed("boom").errorDescription, "boom")
     }
 
     #if !SKIP
     func testWebAuthErrorMapping() throws {
-        guard case .cancelled = Auth0Error(WebAuthError.userCancelled) else { return XCTFail("expected cancelled") }
-        guard case .transactionActiveAlready = Auth0Error(WebAuthError.transactionActiveAlready) else {
+        guard case .cancelled? = Auth0Error(WebAuthError.userCancelled) else { return XCTFail("expected cancelled") }
+        guard case .transactionActiveAlready? = Auth0Error(WebAuthError.transactionActiveAlready) else {
             return XCTFail("expected transactionActiveAlready")
         }
-        guard case .webAuthFailed = Auth0Error(WebAuthError.noBundleIdentifier) else { return XCTFail("expected webAuthFailed") }
+        XCTAssertNil(Auth0Error(WebAuthError.noBundleIdentifier))
+    }
+
+    func testInvalidRedirectURIFails() throws {
+        let sdk = Auth0SDK()
+        sdk.configure(Auth0Config(domain: "example.us.auth0.com", clientId: "cid", scheme: "app"))
+        var failure: Error?
+        sdk.login(redirectURI: "") { result in
+            if case .failure(let error) = result { failure = error }
+        }
+        guard case .invalidRedirectURI? = failure as? Auth0Error else { return XCTFail("expected invalidRedirectURI") }
     }
     #endif
+
+    func testAsyncVariantsThrowWhenNotConfigured() async throws {
+        let sdk = Auth0SDK()
+        let notConfigured = Auth0Error.notConfigured.errorDescription
+        do {
+            try await sdk.resetPassword(email: "user@example.com")
+            XCTFail("resetPassword should throw")
+        } catch {
+            XCTAssertEqual((error as? Auth0Error)?.errorDescription, notConfigured)
+        }
+        do {
+            try await sdk.revokeToken(refreshToken: "refresh-token")
+            XCTFail("revokeToken should throw")
+        } catch {
+            XCTAssertEqual((error as? Auth0Error)?.errorDescription, notConfigured)
+        }
+        do {
+            try await sdk.logout()
+            XCTFail("logout should throw")
+        } catch {
+            XCTAssertEqual((error as? Auth0Error)?.errorDescription, notConfigured)
+        }
+    }
 
     func testAuth0Config() throws {
         let config = Auth0Config(

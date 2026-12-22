@@ -36,7 +36,7 @@ public final class Auth0SDK {
     private var credentialsMgr: com.auth0.android.authentication.storage.CredentialsManager?
     #endif
 
-    private init() { }
+    init() { }
 
     /// Configure the Auth0 domain, client ID, and redirect scheme.
     ///
@@ -134,7 +134,11 @@ public final class Auth0SDK {
         if useEphemeralSession {
             webAuth = webAuth.useEphemeralSession()
         }
-        if let redirectURI, let redirectURL = URL(string: redirectURI) {
+        if let redirectURI {
+            guard let redirectURL = URL(string: redirectURI) else {
+                completion(.failure(Auth0Error.invalidRedirectURI(redirectURI)))
+                return
+            }
             webAuth = webAuth.redirectURL(redirectURL)
         }
 
@@ -143,7 +147,7 @@ public final class Auth0SDK {
             case .success(let credentials):
                 completion(.success(Auth0Credentials(credentials)))
             case .failure(let error):
-                completion(.failure(Auth0Error(error)))
+                completion(.failure(Auth0Error(error) ?? error))
             }
         }
         #endif
@@ -181,7 +185,7 @@ public final class Auth0SDK {
             case .success:
                 completion(.success(()))
             case .failure(let error):
-                completion(.failure(Auth0Error(error)))
+                completion(.failure(Auth0Error(error) ?? error))
             }
         }
         #endif
@@ -806,10 +810,12 @@ public enum Auth0Error: LocalizedError {
     case notConfigured
     /// A platform presenter is required (Activity/Context on Android, UIViewController on iOS).
     case missingPresenter
-    /// The user closed the login page.
+    /// The user closed the page.
     case cancelled
     /// Another web authentication flow is already running. iOS only.
     case transactionActiveAlready
+    /// The redirect URI passed to `login` is not a valid URL. iOS only: Android takes it as a string.
+    case invalidRedirectURI(String)
     /// The web authentication flow failed with the given message.
     case webAuthFailed(String)
     /// An authentication API call failed with the given message.
@@ -822,9 +828,11 @@ public enum Auth0Error: LocalizedError {
         case .missingPresenter:
             return "A platform presenter (Activity/Context on Android or UIViewController on iOS) is required to start Auth0 WebAuth."
         case .cancelled:
-            return "The user cancelled the login."
+            return "The user cancelled."
         case .transactionActiveAlready:
             return "Another login is already in progress."
+        case .invalidRedirectURI(let uri):
+            return "The redirect URI is not a valid URL: \(uri)"
         case .webAuthFailed(let message):
             return message
         case .authenticationFailed(let message):
@@ -833,13 +841,14 @@ public enum Auth0Error: LocalizedError {
     }
 
     #if !SKIP
-    init(_ error: WebAuthError) {
+    /// The typed case for a `WebAuthError` that has one, and nil for any other, which callers keep as it is.
+    init?(_ error: WebAuthError) {
         if error == .userCancelled {
             self = .cancelled
         } else if error == .transactionActiveAlready {
             self = .transactionActiveAlready
         } else {
-            self = .webAuthFailed(error.localizedDescription)
+            return nil
         }
     }
     #endif
