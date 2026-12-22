@@ -36,7 +36,7 @@ public final class Auth0SDK {
     private var credentialsMgr: com.auth0.android.authentication.storage.CredentialsManager?
     #endif
 
-    private init() { }
+    init() { }
 
     /// Configure the Auth0 domain, client ID, and redirect scheme.
     ///
@@ -66,8 +66,23 @@ public final class Auth0SDK {
     // MARK: Web Auth
 
     /// Start an interactive login flow using the system browser (Universal Login).
+    ///
+    /// - Parameters:
+    ///   - scope: The OAuth scopes to request.
+    ///   - audience: The API identifier the access token is for.
+    ///   - connection: Skips the login page for this identity provider, for example `apple` or `google-oauth2`.
+    ///   - parameters: Extra authorize parameters, for example `screen_hint`, `prompt`, `login_hint` or `ui_locales`.
+    ///   - useEphemeralSession: Starts a browser session that shares no cookies with Safari. iOS only; ignored on Android.
+    ///   - redirectURI: Replaces the callback URL the SDK builds, which must be in the Auth0 application's allowed callback URLs.
+    ///   - presenting: What the browser opens from. On Android, pass the `Activity`; without one the app context is used,
+    ///     which Android refuses. Ignored on iOS.
+    ///   - completion: Called with the credentials, or an `Auth0Error` (`.cancelled` when the user closes the page).
     public func login(scope: String = "openid profile email offline_access",
                       audience: String? = nil,
+                      connection: String? = nil,
+                      parameters: [String: String] = [:],
+                      useEphemeralSession: Bool = false,
+                      redirectURI: String? = nil,
                       presenting: Any? = nil,
                       completion: @escaping (Result<Auth0Credentials, Error>) -> Void) {
         guard let config = configuration else {
@@ -88,6 +103,19 @@ public final class Auth0SDK {
         if let audience {
             builder = builder.withAudience(audience)
         }
+        if let connection {
+            builder = builder.withConnection(connection)
+        }
+        if let redirectURI {
+            builder = builder.withRedirectUri(redirectURI)
+        }
+        if !parameters.isEmpty {
+            let kotlinParameters = java.util.HashMap<String, Any?>()
+            for (key, value) in parameters {
+                kotlinParameters.put(key, value)
+            }
+            builder = builder.withParameters(kotlinParameters)
+        }
 
         let loginCallback = Auth0LoginCallback(completion)
         builder.start(context, callback: loginCallback)
@@ -97,13 +125,29 @@ public final class Auth0SDK {
         if let audience {
             webAuth = webAuth.audience(audience)
         }
+        if let connection {
+            webAuth = webAuth.connection(connection)
+        }
+        if !parameters.isEmpty {
+            webAuth = webAuth.parameters(parameters)
+        }
+        if useEphemeralSession {
+            webAuth = webAuth.useEphemeralSession()
+        }
+        if let redirectURI {
+            guard let redirectURL = URL(string: redirectURI) else {
+                completion(.failure(Auth0Error.invalidRedirectURI(redirectURI)))
+                return
+            }
+            webAuth = webAuth.redirectURL(redirectURL)
+        }
 
         webAuth.start { (result: Result<Auth0.Credentials, WebAuthError>) in
             switch result {
             case .success(let credentials):
                 completion(.success(Auth0Credentials(credentials)))
             case .failure(let error):
-                completion(.failure(error))
+                completion(.failure(Auth0Error(error) ?? error))
             }
         }
         #endif
@@ -141,7 +185,7 @@ public final class Auth0SDK {
             case .success:
                 completion(.success(()))
             case .failure(let error):
-                completion(.failure(error))
+                completion(.failure(Auth0Error(error) ?? error))
             }
         }
         #endif
@@ -526,6 +570,58 @@ public final class Auth0SDK {
         #endif
     }
 
+    // MARK: Async
+
+    // A `Result<Void, Error>` cannot cross the Skip bridge: Kotlin's `Unit` does not convert to Swift's `Void`, so
+    // calling the completion variants of `logout`, `resetPassword` and `revokeToken` from natively compiled (Skip Fuse)
+    // Swift crashes on Android when they succeed. These variants keep the `Result` on the Kotlin side. Their continuations
+    // leave the type to inference: Kotlin infers `Unit`, while an explicit `Void` becomes `java.lang.Void`.
+
+    /// Clear the current session (logout). Returns once the logout page has closed.
+    ///
+    /// On the main actor, as it presents the logout page from `presenting`.
+    @MainActor
+    public func logout(federated: Bool = false, presenting: Any? = nil) async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            logout(federated: federated, presenting: presenting) { result in
+                switch result {
+                case .success:
+                    continuation.resume(returning: ())
+                case .failure(let error):
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// Send a password reset email. For security reasons, this does not fail if the email does not exist.
+    public func resetPassword(email: String, connection: String = "Username-Password-Authentication") async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            resetPassword(email: email, connection: connection) { result in
+                switch result {
+                case .success:
+                    continuation.resume(returning: ())
+                case .failure(let error):
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// Revoke a refresh token, so it can no longer obtain new access tokens.
+    public func revokeToken(refreshToken: String) async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            revokeToken(refreshToken: refreshToken) { result in
+                switch result {
+                case .success:
+                    continuation.resume(returning: ())
+                case .failure(let error):
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
     #if SKIP
     func presentingContext(presenting: Any?) -> Context? {
         if let activity = presenting as? Activity {
@@ -714,6 +810,12 @@ public enum Auth0Error: LocalizedError {
     case notConfigured
     /// A platform presenter is required (Activity/Context on Android, UIViewController on iOS).
     case missingPresenter
+    /// The user closed the page.
+    case cancelled
+    /// Another web authentication flow is already running. iOS only.
+    case transactionActiveAlready
+    /// The redirect URI passed to `login` is not a valid URL. iOS only: Android takes it as a string.
+    case invalidRedirectURI(String)
     /// The web authentication flow failed with the given message.
     case webAuthFailed(String)
     /// An authentication API call failed with the given message.
@@ -725,12 +827,31 @@ public enum Auth0Error: LocalizedError {
             return "Auth0SDK.configure(_) must be called before login/logout."
         case .missingPresenter:
             return "A platform presenter (Activity/Context on Android or UIViewController on iOS) is required to start Auth0 WebAuth."
+        case .cancelled:
+            return "The user cancelled."
+        case .transactionActiveAlready:
+            return "Another login is already in progress."
+        case .invalidRedirectURI(let uri):
+            return "The redirect URI is not a valid URL: \(uri)"
         case .webAuthFailed(let message):
             return message
         case .authenticationFailed(let message):
             return message
         }
     }
+
+    #if !SKIP
+    /// The typed case for a `WebAuthError` that has one, and nil for any other, which callers keep as it is.
+    init?(_ error: WebAuthError) {
+        if error == .userCancelled {
+            self = .cancelled
+        } else if error == .transactionActiveAlready {
+            self = .transactionActiveAlready
+        } else {
+            return nil
+        }
+    }
+    #endif
 }
 
 
@@ -749,7 +870,11 @@ class Auth0LoginCallback: Callback<Credentials, AuthenticationException> {
     }
 
     override func onFailure(error: AuthenticationException) {
-        completion(.failure(Auth0Error.webAuthFailed(error.description)))
+        if error.isCanceled {
+            completion(.failure(Auth0Error.cancelled))
+        } else {
+            completion(.failure(Auth0Error.webAuthFailed(error.description)))
+        }
     }
 }
 
@@ -767,7 +892,11 @@ class Auth0LogoutCallback: Callback<JavaVoid?, AuthenticationException> {
     }
 
     override func onFailure(error: AuthenticationException) {
-        completion(.failure(Auth0Error.webAuthFailed(error.description)))
+        if error.isCanceled {
+            completion(.failure(Auth0Error.cancelled))
+        } else {
+            completion(.failure(Auth0Error.webAuthFailed(error.description)))
+        }
     }
 }
 
