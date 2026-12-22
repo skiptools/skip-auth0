@@ -590,6 +590,9 @@ The main singleton for all Auth0 operations.
 | `loginWithCredentials` | "Password" grant type enabled in application settings |
 | `signUp` / `createUser` | "Password" grant type enabled; sign-ups enabled on the database connection |
 | `resetPassword` | A database connection (e.g. `Username-Password-Authentication`) |
+| `login(connection:)` | The connection (for example `apple` or `google-oauth2`) enabled for your application |
+| `login(parameters:)` with `screen_hint` | New Universal Login on the tenant, to open the sign-up page |
+| `login(redirectURI:)` | The URL listed in **Allowed Callback URLs**; on Android, a matching `RedirectActivity` intent filter |
 | `userInfo` | Access token with `openid` scope |
 | `revokeToken` | A valid refresh token (request `offline_access` scope during login) |
 | iOS | `CFBundleURLSchemes` registered in `Info.plist` |
@@ -600,7 +603,7 @@ The main singleton for all Auth0 operations.
 > [!NOTE]
 > On iOS, the full [Auth0.swift](https://github.com/auth0/Auth0.swift) API is available since SkipAuth0 re-exports it. The limitations below apply only to the cross-platform API surface.
 
-- **Social / OAuth login** — Supported through Universal Login (the browser-based flow handles all identity providers configured in your Auth0 dashboard). Direct social token exchange is not wrapped.
+- **Social / OAuth login** — Supported through Universal Login (the browser-based flow handles all identity providers configured in your Auth0 dashboard). Pass `connection` to go straight to one provider. Direct social token exchange is not wrapped.
 - **MFA (Multi-Factor Authentication)** — Handled by Universal Login when configured in your Auth0 dashboard. Programmatic MFA enrollment/verification is not wrapped.
 - **Passwordless login** (email/SMS codes) — Not yet wrapped. Use the native SDKs directly or Universal Login.
 - **Organizations** — Auth0 Organizations support is available through Universal Login but not wrapped in the cross-platform API.
